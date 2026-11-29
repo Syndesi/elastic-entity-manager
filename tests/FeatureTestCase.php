@@ -59,8 +59,7 @@ class FeatureTestCase extends ContainerTestCase
 
     public function assertCollectionDocumentCount(string $index, int $expectedCount): void
     {
-        $em = $this->container->get(EntityManager::class);
-        $client = $em->getClient();
+        $client = $this->container->get(Client::class);
         $count = 0;
         try {
             $res = $client->count([

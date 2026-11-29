@@ -8,5 +8,6 @@ use Syndesi\ElasticDataStructures\Contract\DocumentInterface;
 
 interface DocumentPostMergeEventInterface extends PostMergeEventInterface
 {
+    #[\Override]
     public function getElement(): DocumentInterface;
 }
