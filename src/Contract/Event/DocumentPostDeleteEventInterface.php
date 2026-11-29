@@ -8,5 +8,6 @@ use Syndesi\ElasticDataStructures\Contract\DocumentInterface;
 
 interface DocumentPostDeleteEventInterface extends PostDeleteEventInterface
 {
+    #[\Override]
     public function getElement(): DocumentInterface;
 }

@@ -8,5 +8,6 @@ use Syndesi\ElasticDataStructures\Contract\DocumentInterface;
 
 interface PreDeleteEventInterface extends LifecycleEventInterface
 {
+    #[\Override]
     public function getElement(): DocumentInterface;
 }

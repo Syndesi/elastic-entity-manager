@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Syndesi\ElasticEntityManager\Contract;
 
-use Elastic\Elasticsearch\Client;
+use Elastic\Elasticsearch\ClientInterface;
 use Syndesi\ElasticDataStructures\Contract\DocumentInterface;
 use Syndesi\ElasticEntityManager\Type\ActionType;
 
@@ -22,5 +22,5 @@ interface EntityManagerInterface
 
     public function clear(): self;
 
-    public function getClient(): Client;
+    public function getClient(): ClientInterface;
 }

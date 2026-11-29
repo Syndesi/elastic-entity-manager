@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Syndesi\ElasticEntityManager\Type;
 
 use Elastic\Elasticsearch\Client;
+use Elastic\Elasticsearch\ClientInterface;
 use Elastic\Elasticsearch\Exception\ClientResponseException;
 use Elastic\Elasticsearch\Response\Elasticsearch;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -34,6 +35,7 @@ class EntityManager implements EntityManagerInterface
         $this->logger = $logger;
     }
 
+    #[\Override]
     public function add(ActionType $actionType, DocumentInterface $element): self
     {
         $actionElasticElement = new ActionElasticElement($actionType, $element);
@@ -42,6 +44,7 @@ class EntityManager implements EntityManagerInterface
         return $this;
     }
 
+    #[\Override]
     public function create(DocumentInterface $element): self
     {
         $this->add(ActionType::CREATE, $element);
@@ -49,6 +52,7 @@ class EntityManager implements EntityManagerInterface
         return $this;
     }
 
+    #[\Override]
     public function merge(DocumentInterface $element): self
     {
         $this->add(ActionType::MERGE, $element);
@@ -56,6 +60,7 @@ class EntityManager implements EntityManagerInterface
         return $this;
     }
 
+    #[\Override]
     public function delete(DocumentInterface $element): self
     {
         $this->add(ActionType::DELETE, $element);
@@ -63,6 +68,7 @@ class EntityManager implements EntityManagerInterface
         return $this;
     }
 
+    #[\Override]
     public function flush(): self
     {
         $this->logger?->debug("Dispatching PreFlushEvent");
@@ -75,15 +81,20 @@ class EntityManager implements EntityManagerInterface
             }
 
             $element = $actionElasticElement->getElement();
+            $index = $element->getIndex();
+            if (null === $index) {
+                throw new ElasticEntityManagerException("Elastic action element must have property 'index' set to non null value.");
+            }
 
             if (ActionType::CREATE === $actionElasticElement->getAction()) {
                 $properties = $element->getProperties();
                 unset($properties['_id']);
+                $properties = $this->withoutNullProperties($properties);
                 $this->logger?->debug(sprintf(
                     "Creating element of type %s",
                     get_class($element)
                 ), [
-                    'index' => $element->getIndex(),
+                    'index' => $index,
                     'identifier' => $element->getIdentifier(),
                     'properties' => $properties,
                 ]);
@@ -91,7 +102,7 @@ class EntityManager implements EntityManagerInterface
                  * @psalm-suppress ArgumentTypeCoercion
                  */
                 $this->client->index([
-                    'index' => $element->getIndex(),
+                    'index' => $index,
                     'id' => (string) $element->getIdentifier(),
                     'body' => $properties,
                 ]);
@@ -103,35 +114,59 @@ class EntityManager implements EntityManagerInterface
                     "Updating element of type %s",
                     get_class($element)
                 ), [
-                    'index' => $element->getIndex(),
+                    'index' => $index,
                     'identifier' => $element->getIdentifier(),
                     'properties' => $properties,
                 ]);
+                // a property which is null is not stored, it is removed from the document
+                $nullPropertyNames = array_keys(array_filter($properties, static fn (mixed $value): bool => null === $value));
                 /**
                  * @psalm-suppress ArgumentTypeCoercion
                  */
                 $this->client->update([
-                    'index' => $element->getIndex(),
+                    'index' => $index,
                     'id' => (string) $element->getIdentifier(),
                     'body' => [
-                        'doc' => $properties,
+                        // an object is required, an empty array would be encoded as a list
+                        'doc' => (object) $this->withoutNullProperties($properties),
                         'doc_as_upsert' => true,
                     ],
                 ]);
+                if (count($nullPropertyNames) > 0) {
+                    // partial document updates can only set a field to null, removing it takes a script
+                    /**
+                     * @psalm-suppress ArgumentTypeCoercion
+                     */
+                    $this->client->update([
+                        'index' => $index,
+                        'id' => (string) $element->getIdentifier(),
+                        'body' => [
+                            'script' => [
+                                'lang' => 'painless',
+                                'source' => 'boolean changed = false; '.
+                                    'for (def field : params.fields) { '.
+                                    'if (ctx._source.containsKey(field)) { ctx._source.remove(field); changed = true; } '.
+                                    '} '.
+                                    'if (!changed) { ctx.op = "none"; }',
+                                'params' => ['fields' => $nullPropertyNames],
+                            ],
+                        ],
+                    ]);
+                }
             }
             if (ActionType::DELETE === $actionElasticElement->getAction()) {
                 $this->logger?->debug(sprintf(
                     "Deleting element of type %s",
                     get_class($element)
                 ), [
-                    'index' => $element->getIndex(),
+                    'index' => $index,
                     'identifier' => $element->getIdentifier(),
                 ]);
                 /**
                  * @psalm-suppress ArgumentTypeCoercion
                  */
                 $this->client->delete([
-                    'index' => $element->getIndex(),
+                    'index' => $index,
                     'id' => (string) $element->getIdentifier(),
                 ]);
             }
@@ -153,6 +188,16 @@ class EntityManager implements EntityManagerInterface
         return $this;
     }
 
+    /**
+     * @param array<string, mixed> $properties
+     *
+     * @return array<string, mixed>
+     */
+    private function withoutNullProperties(array $properties): array
+    {
+        return array_filter($properties, static fn (mixed $value): bool => null !== $value);
+    }
+
     public function getOneByIdentifier(string $index, string $identifier): ?DocumentInterface
     {
         try {
@@ -163,7 +208,7 @@ class EntityManager implements EntityManagerInterface
                 'index' => $index,
                 'id' => $identifier,
             ]);
-            if (!($res instanceof Elasticsearch)) {
+            if (!$res instanceof Elasticsearch) {
                 throw new ElasticEntityManagerException(sprintf("Elastic returned response of the type '%s', expected type 'Elasticsearch'.", get_class($res)));
             }
             $res = $res->asArray();
@@ -181,6 +226,7 @@ class EntityManager implements EntityManagerInterface
             ->addProperties($res['_source']);
     }
 
+    #[\Override]
     public function clear(): self
     {
         $this->queue = [];
@@ -188,7 +234,8 @@ class EntityManager implements EntityManagerInterface
         return $this;
     }
 
-    public function getClient(): Client
+    #[\Override]
+    public function getClient(): ClientInterface
     {
         return $this->client;
     }
